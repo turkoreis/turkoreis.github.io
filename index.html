@@ -189,7 +189,47 @@ function step(d){
  }
 }
 var hit=0;
+let A,snd;
+function audio(){
+ if(A){A.resume();return}
+ const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;A=new AC();
+ const sr=A.sampleRate,R=Math.random,out=A.createDynamicsCompressor();out.connect(A.destination);
+ function buf(sec,fill){const b=A.createBuffer(1,sr*sec,sr);fill(b.getChannelData(0));return b}
+ const white=buf(2,d=>{for(let i=0;i<d.length;i++)d[i]=R()*2-1});
+ // yağmur: pembe gürültülü sağanak + tavana vuran tok, tonsuz damlalar
+ const rainB=buf(8,d=>{let a=0,b=0,c=0;
+  for(let i=0;i<d.length;i++){const w=R()*2-1;a=.99765*a+w*.099;b=.963*b+w*.2965;c=.57*c+w*1.0527;d[i]=(a+b+c+w*.185)*.07}
+  for(let n=0;n<5200;n++){const at=R()*d.length|0,amp=R()**5*.55,len=sr*(.004+R()*.012),k=.12+R()*.3;let lp=0;
+   for(let i=0;i<len;i++){lp+=(R()*2-1-lp)*k;d[(at+i)%d.length]+=lp*amp*Math.exp(-i/len*6)}}});
+ // motor: V8 benzeri düzensiz ateşleme vuruşları (taban 40 Hz)
+ const engB=buf(1,d=>{const per=sr/40,str=[1,.7,.9,.6,.95,.75,.85,.65];
+  for(let n=0;n<40;n++){const at=n*per|0,k=str[n%8];
+   for(let i=0;i<per*2;i++){const t=i/sr;d[(at+i)%d.length]+=k*Math.exp(-t*75)*(Math.sin(t*6.283*85)+.5*Math.sin(t*6.283*170)+(R()-.5)*.6)*.4}}});
+ function gain(v,to){const g=A.createGain();g.gain.value=v;g.connect(to||out);return g}
+ function filt(type,f,to,q){const n=A.createBiquadFilter();n.type=type;n.frequency.value=f;if(q)n.Q.value=q;n.connect(to);return n}
+ function play(b,to){const n=A.createBufferSource();n.buffer=b;n.loop=true;n.connect(to);n.start();return n}
+ function noise(type,f,v,q){const g=gain(v);play(white,filt(type,f,g,q));return g}
+ play(rainB,filt('highpass',180,filt('lowpass',6500,gain(.6))));
+ const eg=gain(0),lp=filt('lowpass',600,eg),sh=A.createWaveShaper();
+ sh.curve=Float32Array.from({length:257},(_,i)=>Math.tanh((i/128-1)*2.5));sh.connect(lp);
+ const eng=play(engB,sh);
+ snd={eg,lp,eng,road:noise('bandpass',900,0,.6),brake:noise('bandpass',3100,0,18),noise};
+}
+function sound(run){
+ if(!snd)return;const t=A.currentTime,gas=run&&key.u,br=run&&key.d&&v>13;
+ const gear=Math.min(4,(v-12)/12|0),rpm=1+((v-12)-gear*12)/12*1.1+gear*.16+(gas?.12:0);
+ snd.eng.playbackRate.setTargetAtTime(run?rpm:.75,t,.09);
+ snd.eg.gain.setTargetAtTime(run?(gas?.55:.28):0,t,.12);
+ snd.lp.frequency.setTargetAtTime(gas?2200:700,t,.12);
+ snd.road.gain.setTargetAtTime(run?v/70*.16+(br?.2:0):0,t,.1);
+ snd.brake.gain.setTargetAtTime(br?.5:0,t,.08);
+}
+function boom(){
+ if(!snd)return;
+ for(const[type,f,v,len]of[['lowpass',300,.9,.9],['highpass',3500,.4,.5]]){const g=snd.noise(type,f,v);g.gain.setTargetAtTime(0,A.currentTime,len/3)}
+}
 function crash(){
+ boom();
  hit=1;$('hud').hidden=true;try{navigator.vibrate([200,60,300])}catch(e){}
  const c=$('crack'),w=c.width=$('g').clientWidth*2,h=c.height=$('g').clientHeight*2,q=c.getContext('2d'),R=Math.random;
  c.hidden=false;
@@ -229,7 +269,7 @@ function size(){
  ren.setSize(w,h);if(window.comp)comp.setSize(w,h);cam.aspect=w/h;cam.fov=w<h?78:60;cam.updateProjectionMatrix();
 }
 addEventListener('resize',size);size();
-$('go').onclick=()=>{if(performance.now()-ended<500)return;reset();on=true;$('menu').hidden=true;$('crack').hidden=true;$('hud').hidden=false;hit=0;$('go').blur()};
+$('go').onclick=()=>{if(performance.now()-ended<500)return;reset();on=true;$('menu').hidden=true;$('crack').hidden=true;$('hud').hidden=false;hit=0;audio();$('go').blur()};
 const map={arrowleft:'l',a:'l',arrowright:'r',d:'r',arrowup:'u',w:'u',arrowdown:'d',s:'d'};
 for(const[ev,val]of[['keydown',true],['keyup',false]])addEventListener(ev,e=>{const k=map[e.key.toLowerCase()];if(k){key[k]=val;e.preventDefault()}});
 var steer=0;
@@ -318,7 +358,7 @@ const smoke=points(80,0x99a0aa,.28,()=>[.6,.5,2.1+R()*3]);
 function fx(run,d){
  const e=smoke.geometry.attributes.position;
  for(let i=0;i<N;i++){const y=rp[i*6+1]-22*d;if(y<.7)drop(i,14);else{rp[i*6+1]=y;rp[i*6+4]=y-.7}}
- rg.attributes.position.needsUpdate=true;wet(d,run);if(gp){const U=gp.uniforms;U.t.value+=d;U.s.value=run?(v-20)/50:0;U.k.value=hit;
+ rg.attributes.position.needsUpdate=true;wet(d,run);sound(run);if(gp){const U=gp.uniforms;U.t.value+=d;U.s.value=run?(v-20)/50:0;U.k.value=hit;
   if(R()<d*.12)U.z.value=1;U.z.value*=Math.exp(-d*9)}
  if(hit>.02){const j=hit>.55?(hit-.55)*1.6:0;cam.position.x+=(R()-.5)*j;cam.position.y+=(R()-.5)*j;hit=Math.max(.5,hit-d*.6)}
  for(let i=0;i<e.count;i++){
